@@ -260,9 +260,7 @@ mark{background:var(--marca-fundo);color:inherit}
   $("btAtualizar").onclick = () => ACV.sincronizarTudo(false);
   $("btConta").onclick = () => {
     const pend = (ACV.loc.ler("pendFila", []).length + ACV.loc.ler("regFila", []).length);
-    const msg = (pend ? "ATENÇÃO: há " + pend + " alteração(ões) ainda não enviadas, que serão perdidas.
-
-" : "") +
+    const msg = (pend ? "ATENÇÃO: há " + pend + " alteração(ões) ainda não enviadas, que serão perdidas.\n\n" : "") +
       "Sair desta conta do Google e entrar com outra?";
     if (confirm(msg)) ACV.entrar(true);
   };
