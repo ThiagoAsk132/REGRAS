@@ -6,7 +6,7 @@
 "use strict";
 const { loc, $, toast, agoraCurto, SemLogin, drive } = ACV;
 const NOME = "PENDENCIAS DE PROJETO.json";
-const PASTA = "ACAVES - PENDENCIAS";
+const PASTA = "PENDENCIAS";
 const STATUS = [
   { k: "pendente", t: "Pendente", c: "var(--st-pend)" },
   { k: "alterado", t: "Alterado no SolidWorks", c: "var(--st-alt)" },
@@ -22,6 +22,7 @@ let fila = loc.ler("pendFila", []);
 let sinc = loc.ler("pendSinc", null);
 let filtroStatus = "abertas", filtroProj = "", busca = "", rascunhos = {};
 let sincronizando = false, situacao = "carregando";
+let pastaLista = null, pastaFotos = null;           // descobertas a partir do arquivo (os ids mudam de uma conta para outra)
 const midias = {};                                // fotoId -> objectURL
 
 function el(tag, props, ...kids) {
@@ -59,6 +60,7 @@ async function sincronizar(silencioso) {
   try {
     const id = await drive.achar(NOME, "pendId");
     if (!id) { situacao = "importar"; desenhar(); return; }
+    if (!pastaLista) { pastaLista = await drive.pai(id); pastaFotos = null; }
     const d = JSON.parse(await drive.texto(id));
     if (!Array.isArray(d.itens)) throw new Error("O arquivo " + NOME + " no Drive está com formato inválido.");
     if (fila.length) {
@@ -97,18 +99,36 @@ function reduzirFoto(file) {                       // foto do celular (3–5 MB)
 async function enviarMidia(file, projeto, peca) {
   if (!ACV.DEMO && !navigator.onLine) throw new Error("Foto e vídeo precisam de internet para enviar.");
   if (!dados) throw new Error("A lista ainda não carregou do Drive.");
-  if (!dados.pastaFotos) {                         // cria a subpasta FOTOS se faltar
-    dados.pastaFotos = await drive.pasta("FOTOS", dados.pasta);
-    fila.push({ tipo: "meta", patch: { pastaFotos: dados.pastaFotos } }); loc.gravar("pendFila", fila);
-  }
+  const pf = await achaPastaFotos(true);
   const blob = await reduzirFoto(file);
   const ext = blob.type === "image/jpeg" ? "jpg" : (file.name.split(".").pop() || "bin").toLowerCase();
-  const nome = (projeto + " - " + (peca || "item") + " - " + new Date().toISOString().slice(0, 10)).replace(/[\\/:*?"<>|]/g, "-") + "." + ext;
-  return { fotoId: await drive.criar(nome, dados.pastaFotos, blob, blob.type || file.type), fotoTipo: blob.type || file.type };
+  const dt = new Date(), dd = n => String(n).padStart(2, "0");
+  const carimbo = dt.getFullYear() + "-" + dd(dt.getMonth() + 1) + "-" + dd(dt.getDate()) + " " + dd(dt.getHours()) + dd(dt.getMinutes()) + dd(dt.getSeconds());
+  const tipo = blob.type || file.type;
+  const nome = (projeto + " - " + (peca || "item") + " - " + carimbo).replace(/[\\/:*?"<>|]/g, "-") + "." + ext;
+  return { fotoId: await drive.criar(nome, pf, blob, tipo), fotoNome: nome, fotoTipo: tipo };
 }
-async function urlMidia(id) {
-  if (!midias[id]) midias[id] = drive.blob(id).then(b => b ? URL.createObjectURL(b) : null);
-  return midias[id];
+// a subpasta FOTOS fica ao lado do arquivo da lista
+async function achaPastaFotos(criar) {
+  if (pastaFotos) return pastaFotos;
+  if (!pastaLista) pastaLista = await drive.pai(await drive.achar(NOME, "pendId"));
+  pastaFotos = await drive.acharNaPasta("FOTOS", pastaLista, true);
+  if (!pastaFotos && criar) pastaFotos = await drive.pasta("FOTOS", pastaLista);
+  return pastaFotos;
+}
+// foto pelo id (rápido); se o id não vale nesta conta (lista copiada ou compartilhada), pelo nome na pasta FOTOS
+async function blobMidia(i) {
+  if (i.fotoId) { try { const b = await drive.blob(i.fotoId); if (b) return b; } catch (e) { if (e instanceof SemLogin) throw e; } }
+  if (!i.fotoNome) throw new Error("foto não encontrada");
+  const pf = await achaPastaFotos(false);
+  const id = pf && await drive.acharNaPasta(i.fotoNome, pf, false);
+  if (!id) throw new Error("foto não encontrada");
+  return drive.blob(id);
+}
+function urlMidia(i) {
+  const k = i.fotoNome || i.fotoId;
+  if (!midias[k]) midias[k] = blobMidia(i).then(b => URL.createObjectURL(b)).catch(e => { delete midias[k]; throw e; });
+  return midias[k];
 }
 function blocoMidia(i) {
   const box = el("div", { class: "photo" });
@@ -116,14 +136,14 @@ function blocoMidia(i) {
     const b = el("button", { class: "btn", type: "button", text: "▶ Ver vídeo" });
     b.onclick = async () => {
       b.disabled = true; b.textContent = "Carregando vídeo…";
-      try { const u = await urlMidia(i.fotoId); const v = el("video", { controls: "", playsinline: "" }); v.src = u; box.replaceChildren(v); }
+      try { const u = await urlMidia(i); const v = el("video", { controls: "", playsinline: "" }); v.src = u; box.replaceChildren(v); }
       catch (e) { b.disabled = false; b.textContent = "▶ Ver vídeo"; toast(e instanceof SemLogin ? "Entre com o Google para ver o vídeo." : "Não consegui baixar o vídeo."); }
     };
     box.append(b);
   } else {
     const img = el("img", { alt: ("Foto da pendência " + (i.peca || "")).trim() });
     box.append(img);
-    urlMidia(i.fotoId).then(u => { if (u) img.src = u; }).catch(() => { delete midias[i.fotoId]; box.replaceChildren(el("span", { class: "msg", text: "Foto indisponível agora (sem internet ou login vencido)." })); });
+    urlMidia(i).then(u => { if (u) img.src = u; }).catch(() => { box.replaceChildren(el("span", { class: "msg", text: "Foto indisponível agora (sem internet ou login vencido)." })); });
   }
   return box;
 }
@@ -215,7 +235,7 @@ function card(i) {
   if (i.atualizado && i.atualizado !== i.criado) meta.append(el("span", { text: "Atualizada " + fmtData(i.atualizado) }));
   c.append(meta);
   if (i.nota) { const n = el("p", { class: "note" }); n.append(el("b", { text: "O que foi feito" }), i.nota); c.append(n); }
-  if (i.fotoId) c.append(blocoMidia(i));
+  if (i.fotoId || i.fotoNome) c.append(blocoMidia(i));
   const sel = el("select", { "aria-label": "Mudar status" });
   for (const s of STATUS) { const o = el("option", { value: s.k, text: s.t }); if (s.k === i.status) o.selected = true; sel.append(o); }
   sel.onchange = () => salvar(i.id, { status: sel.value });
@@ -293,7 +313,7 @@ $("pendBusca").oninput = e => { busca = e.target.value; desenhar(); };
 async function criarLista(itensIniciais, midiasPacote) {
   const st = $("pendImpMsg");
   const pasta = await drive.pasta(PASTA);
-  const pastaFotos = await drive.pasta("FOTOS", pasta);
+  const pf = await drive.pasta("FOTOS", pasta);
   const lista = JSON.parse(JSON.stringify(itensIniciais));
   const comFoto = lista.filter(i => i.fotoId && midiasPacote[i.fotoId]);
   let n = 0;
@@ -301,12 +321,12 @@ async function criarLista(itensIniciais, midiasPacote) {
     st.textContent = "Enviando fotos e vídeos: " + (++n) + " de " + comFoto.length + "…";
     const m = midiasPacote[i.fotoId];
     const blob = await (await fetch("data:" + m.tipo + ";base64," + m.base64)).blob();
-    i.fotoId = await drive.criar(m.nome, pastaFotos, blob, m.tipo);
-    i.fotoTipo = m.tipo;
+    i.fotoId = await drive.criar(m.nome, pf, blob, m.tipo);
+    i.fotoNome = m.nome; i.fotoTipo = m.tipo;
   }
   for (const i of lista) if (i.fotoId && !i.fotoTipo) { delete i.fotoId; }   // foto que não veio no pacote
   st.textContent = "Criando a lista…";
-  const d = { formato: "acaves-pendencias-1", pasta, pastaFotos, atualizado: new Date().toISOString(), itens: lista };
+  const d = { formato: "acaves-pendencias-1", atualizado: new Date().toISOString(), itens: lista };
   await drive.criar(NOME, pasta, JSON.stringify(d, null, 1), "application/json");
   st.textContent = "";
   toast("Lista criada no Drive com " + lista.length + " pendência(s).");

@@ -1,11 +1,12 @@
 // ACAVES app — partes comuns: armazenamento local, login Google e acesso ao Google Drive.
-// Escopo drive.file: o app só enxerga os arquivos que ele mesmo criou.
+// Escopo drive: o app acha a lista numa pasta criada à mão ou compartilhada por um colega
+// (com drive.file ele só enxergaria os arquivos que ele mesmo criou). Ele só mexe nos arquivos dele.
 // Modo demonstração (?demo=1): um "Drive de mentira" guardado no localStorage deste navegador.
 (() => {
 "use strict";
 const CFG = window.REGRAS_CONFIG || {};
 const DEMO = new URLSearchParams(location.search).has("demo");
-const ESCOPO = "https://www.googleapis.com/auth/drive.file";
+const ESCOPO = "https://www.googleapis.com/auth/drive";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const P = DEMO ? "acvDemo_" : "acv_";
@@ -124,6 +125,18 @@ const drive = {
     }
     const m = multipart({ name: nome, parents: pai ? [pai] : undefined, mimeType: mime }, conteudo, typeof conteudo === "string" ? mime + "; charset=UTF-8" : mime);
     return (await (await api(UPLOAD + "/files?uploadType=multipart&fields=id", { method: "POST", headers: { "Content-Type": m.tipo }, body: m.corpo })).json()).id;
+  },
+  async pai(id) {                                          // pasta onde o arquivo está
+    if (DEMO) return demoFs.ler()[id].pai || null;
+    const j = await (await api(API + "/files/" + id + "?fields=parents")).json();
+    return j.parents && j.parents[0] ? j.parents[0] : null;
+  },
+  async acharNaPasta(nome, pai, ehPasta) {                 // arquivo (ou subpasta) pelo nome dentro de uma pasta
+    if (DEMO) { const fs = demoFs.ler(); return Object.keys(fs).find(id => fs[id].nome === nome && fs[id].pai === pai && !!fs[id].pasta === !!ehPasta) || null; }
+    const q = "name = '" + nome.replace(/'/g, "\\'") + "' and '" + pai + "' in parents and trashed = false and mimeType " +
+      (ehPasta ? "=" : "!=") + " 'application/vnd.google-apps.folder'";
+    const j = await (await api(API + "/files?q=" + encodeURIComponent(q) + "&fields=files(id)&spaces=drive")).json();
+    return j.files && j.files[0] ? j.files[0].id : null;
   },
   async blob(id) {
     if (DEMO) { const f = demoFs.ler()[id]; return f ? (await fetch(f.dataUrl)).blob() : null; }
