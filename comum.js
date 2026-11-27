@@ -39,14 +39,18 @@ function token() {
   const t = loc.ler("token", null);
   return t && t.exp > Date.now() + 60000 ? t.v : null;
 }
-function entrar() {
+function entrar(trocarConta) {
   if (!CFG.CLIENT_ID) { toast("Falta o ID do cliente do Google em config.js."); return; }
+  if (trocarConta === true) {                      // esquece a conta atual e o que estava guardado dela
+    try { Object.keys(localStorage).filter(k => k.startsWith(P) && !/(aba|Rascunho|UltimaSecao)$/.test(k)).forEach(k => localStorage.removeItem(k)); } catch { }
+  }
   const st = Math.random().toString(36).slice(2);
   loc.gravar("estadoOauth", st);
   const p = new URLSearchParams({
     client_id: CFG.CLIENT_ID, redirect_uri: redirectUri(), response_type: "token",
     scope: ESCOPO, include_granted_scopes: "true", state: st
   });
+  if (trocarConta === true) p.set("prompt", "select_account consent");
   location.href = "https://accounts.google.com/o/oauth2/v2/auth?" + p;
 }
 function lerRetornoLogin() {

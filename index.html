@@ -142,6 +142,7 @@ mark{background:var(--marca-fundo);color:inherit}
   <div class="linha">
     <h1>ACAVES</h1>
     <div class="estado" id="estado"></div>
+    <button class="btn-barra" id="btConta" title="Sair e entrar com outra conta do Google">Conta</button>
     <button class="btn-barra" id="btAtualizar" title="Buscar a versão mais nova do Drive">Atualizar</button>
   </div>
   <div class="abas" role="tablist">
@@ -257,6 +258,14 @@ mark{background:var(--marca-fundo);color:inherit}
   $("btEntrar").onclick = ACV.entrar;
   $("lkEntrar").onclick = e => { e.preventDefault(); ACV.entrar(); };
   $("btAtualizar").onclick = () => ACV.sincronizarTudo(false);
+  $("btConta").onclick = () => {
+    const pend = (ACV.loc.ler("pendFila", []).length + ACV.loc.ler("regFila", []).length);
+    const msg = (pend ? "ATENÇÃO: há " + pend + " alteração(ões) ainda não enviadas, que serão perdidas.
+
+" : "") +
+      "Sair desta conta do Google e entrar com outra?";
+    if (confirm(msg)) ACV.entrar(true);
+  };
   $("btNovo").onclick = () => (aba === "pend" ? Pendencias.novo() : Regras.novo());
   window.addEventListener("online", () => ACV.sincronizarTudo(true));
   window.addEventListener("offline", ACV.atualizarEstado);
